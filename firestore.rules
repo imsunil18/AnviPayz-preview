@@ -1,0 +1,323 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isOwner(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    function isNewProfile() {
+      return signedIn() &&
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isTimeLike(value) {
+      return value is string || value is number || value is timestamp;
+    }
+
+    function validUserCreate(userId) {
+      return isOwner(userId) &&
+        request.resource.data.keys().hasAll([
+          "fullName",
+          "email",
+          "points",
+          "balance",
+          "tokens",
+          "myReferCode",
+          "totalReferrals",
+          "referIncome",
+          "taskIncome",
+          "todayReferCount",
+          "lastReferDate",
+          "createdAt",
+          "lastActive"
+        ]) &&
+        request.resource.data.keys().hasOnly([
+          "fullName",
+          "email",
+          "phone",
+          "points",
+          "balance",
+          "tokens",
+          "myReferCode",
+          "referredBy",
+          "totalReferrals",
+          "referIncome",
+          "taskIncome",
+          "totalTasks",
+          "todayReferCount",
+          "lastReferDate",
+          "createdAt",
+          "lastActive"
+        ]) &&
+        request.resource.data.fullName is string &&
+        request.resource.data.email is string &&
+        (!request.resource.data.keys().hasAny(["phone"]) || request.resource.data.phone == null || request.resource.data.phone is string) &&
+        request.resource.data.myReferCode is string &&
+        (request.resource.data.referredBy == null || request.resource.data.referredBy is string) &&
+        request.resource.data.points is number &&
+        request.resource.data.points == 100 &&
+        request.resource.data.balance is number &&
+        request.resource.data.balance == 100 &&
+        request.resource.data.tokens is number &&
+        request.resource.data.tokens == 0 &&
+        request.resource.data.totalReferrals is number &&
+        request.resource.data.totalReferrals == 0 &&
+        request.resource.data.referIncome is number &&
+        request.resource.data.referIncome == 0 &&
+        request.resource.data.taskIncome is number &&
+        request.resource.data.taskIncome == 0 &&
+        (!request.resource.data.keys().hasAny(["totalTasks"]) ||
+          (request.resource.data.totalTasks is number && request.resource.data.totalTasks == 0)) &&
+        request.resource.data.todayReferCount is number &&
+        request.resource.data.todayReferCount == 0 &&
+        request.resource.data.lastReferDate is string &&
+        isTimeLike(request.resource.data.createdAt) &&
+        isTimeLike(request.resource.data.lastActive);
+    }
+
+    function validOwnerUserUpdate(userId) {
+      let changed = request.resource.data.diff(resource.data).changedKeys();
+      let rewardDelta = request.resource.data.balance - resource.data.balance;
+      let incomeDelta = request.resource.data.taskIncome - resource.data.taskIncome;
+      let taskDelta = (request.resource.data.totalTasks is number && resource.data.totalTasks is number)
+        ? request.resource.data.totalTasks - resource.data.totalTasks
+        : 0;
+      let pointDrop = (request.resource.data.points is number && resource.data.points is number)
+        ? resource.data.points - request.resource.data.points
+        : 0;
+      let tokenGain = (request.resource.data.tokens is number && resource.data.tokens is number)
+        ? request.resource.data.tokens - resource.data.tokens
+        : 0;
+
+      return isOwner(userId) &&
+        changed.hasOnly([
+          "lastActive",
+          "myReferCode",
+          "phone",
+          "points",
+          "tokens",
+          "balance",
+          "taskIncome",
+          "totalTasks"
+        ]) &&
+        request.resource.data.fullName == resource.data.fullName &&
+        request.resource.data.email == resource.data.email &&
+        request.resource.data.referredBy == resource.data.referredBy &&
+        request.resource.data.totalReferrals == resource.data.totalReferrals &&
+        request.resource.data.referIncome == resource.data.referIncome &&
+        request.resource.data.todayReferCount == resource.data.todayReferCount &&
+        request.resource.data.lastReferDate == resource.data.lastReferDate &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.balance is number &&
+        request.resource.data.balance >= 0 &&
+        request.resource.data.taskIncome is number &&
+        request.resource.data.taskIncome >= 0 &&
+        request.resource.data.points is number &&
+        request.resource.data.points >= 0 &&
+        (!request.resource.data.keys().hasAny(["phone"]) || request.resource.data.phone == null || request.resource.data.phone is string) &&
+        request.resource.data.tokens is number &&
+        request.resource.data.tokens >= 0 &&
+        request.resource.data.myReferCode is string &&
+        isTimeLike(request.resource.data.lastActive) &&
+        (!(resource.data.points is number) || request.resource.data.points <= resource.data.points) &&
+        (!(resource.data.tokens is number) || request.resource.data.tokens >= resource.data.tokens) &&
+        (
+          (resource.data.points is number &&
+           resource.data.tokens is number &&
+           request.resource.data.points is number &&
+           request.resource.data.tokens is number &&
+          tokenGain > 0)
+            ? (pointDrop + 5 >= tokenGain * 1000 && pointDrop <= tokenGain * 1000 + 5)
+            : true
+        ) &&
+        (!(resource.data.balance is number) || request.resource.data.balance <= resource.data.balance + 1000) &&
+        (!(resource.data.taskIncome is number) || request.resource.data.taskIncome <= resource.data.taskIncome + 1000) &&
+        (!(resource.data.totalTasks is number) || !(request.resource.data.totalTasks is number) ||
+          request.resource.data.totalTasks <= resource.data.totalTasks + 1) &&
+        (!(resource.data.totalTasks is number) || !(request.resource.data.totalTasks is number) ||
+          request.resource.data.totalTasks >= resource.data.totalTasks) &&
+        (
+          (rewardDelta > 0 || incomeDelta > 0)
+            ? (rewardDelta == incomeDelta &&
+              request.resource.data.totalTasks is number &&
+              (
+                (resource.data.totalTasks is number && taskDelta == 1) ||
+                (!(resource.data.totalTasks is number) && request.resource.data.totalTasks == 1)
+              ))
+            : true
+        );
+    }
+
+    function validReferralBonusUpdate(userId) {
+      let changed = request.resource.data.diff(resource.data).changedKeys();
+      return signedIn() &&
+        request.auth.uid != userId &&
+        isNewProfile() &&
+        changed.hasOnly([
+          "balance",
+          "points",
+          "totalReferrals",
+          "referIncome",
+          "todayReferCount",
+          "lastReferDate"
+        ]) &&
+        request.resource.data.balance == resource.data.balance + 100 &&
+        request.resource.data.points == resource.data.points + 100 &&
+        request.resource.data.totalReferrals == resource.data.totalReferrals + 1 &&
+        request.resource.data.referIncome == resource.data.referIncome + 100 &&
+        request.resource.data.todayReferCount is number &&
+        request.resource.data.todayReferCount >= 1 &&
+        request.resource.data.todayReferCount <= 10 &&
+        request.resource.data.lastReferDate is string;
+    }
+
+    function validNotificationPayload() {
+      return request.resource.data.keys().hasOnly(["title", "message", "type", "read", "date", "taskId"]) &&
+        request.resource.data.title is string &&
+        request.resource.data.message is string &&
+        request.resource.data.type is string &&
+        request.resource.data.read is bool &&
+        isTimeLike(request.resource.data.date) &&
+        (!request.resource.data.keys().hasAny(["taskId"]) || request.resource.data.taskId is string);
+    }
+
+    function validReferralFeedPayload() {
+      return request.resource.data.keys().hasOnly(["name", "date", "earnings"]) &&
+        request.resource.data.name is string &&
+        isTimeLike(request.resource.data.date) &&
+        request.resource.data.earnings is number &&
+        request.resource.data.earnings >= 0 &&
+        request.resource.data.earnings <= 100;
+    }
+
+    function validTransactionPayload() {
+      return request.resource.data.keys().hasOnly([
+          "title",
+          "description",
+          "amount",
+          "type",
+          "date",
+          "timestamp"
+        ]) &&
+        request.resource.data.title is string &&
+        request.resource.data.description is string &&
+        (request.resource.data.amount is number || request.resource.data.amount is string) &&
+        request.resource.data.type is string &&
+        isTimeLike(request.resource.data.date) &&
+        (!request.resource.data.keys().hasAny(["timestamp"]) || isTimeLike(request.resource.data.timestamp));
+    }
+
+    function validTaskHistoryPayload() {
+      return request.resource.data.keys().hasOnly([
+          "taskId",
+          "title",
+          "reward",
+          "date",
+          "dateStr",
+          "timestamp"
+        ]) &&
+        request.resource.data.taskId is string &&
+        request.resource.data.title is string &&
+        request.resource.data.reward is number &&
+        request.resource.data.reward >= 0 &&
+        request.resource.data.reward <= 1000 &&
+        isTimeLike(request.resource.data.date) &&
+        request.resource.data.dateStr is string &&
+        (!request.resource.data.keys().hasAny(["timestamp"]) || isTimeLike(request.resource.data.timestamp));
+    }
+
+    match /admins/{adminId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /refer_codes/{code} {
+      allow read: if signedIn();
+      allow create: if signedIn() &&
+        request.resource.data.keys().hasOnly(["uid", "createdAt"]) &&
+        request.resource.data.uid == request.auth.uid &&
+        isTimeLike(request.resource.data.createdAt);
+      allow update: if isAdmin() || (
+        signedIn() &&
+        resource.data.uid == request.auth.uid &&
+        request.resource.data.keys().hasOnly(["uid", "createdAt"]) &&
+        request.resource.data.uid == request.auth.uid &&
+        isTimeLike(request.resource.data.createdAt)
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /users/{userId} {
+      allow read: if isAdmin() || isOwner(userId);
+      allow create: if isAdmin() || validUserCreate(userId);
+      allow update: if isAdmin() || validOwnerUserUpdate(userId) || validReferralBonusUpdate(userId);
+      allow delete: if isAdmin();
+
+      match /notifications/{notificationId} {
+        allow read: if isAdmin() || isOwner(userId);
+        allow create: if isAdmin() ||
+          (isOwner(userId) && validNotificationPayload()) ||
+          (signedIn() && request.auth.uid != userId && isNewProfile() && validNotificationPayload());
+        allow update: if isAdmin() || (
+          isOwner(userId) &&
+          request.resource.data.diff(resource.data).changedKeys().hasOnly(["read"]) &&
+          request.resource.data.read is bool
+        );
+        allow delete: if isAdmin() || isOwner(userId);
+      }
+
+      match /my_referrals/{referralId} {
+        allow read: if isAdmin() || isOwner(userId);
+        allow create: if isAdmin() ||
+          (isOwner(userId) && validReferralFeedPayload()) ||
+          (
+            signedIn() &&
+            request.auth.uid != userId &&
+            isNewProfile() &&
+            validReferralFeedPayload() &&
+            request.resource.data.earnings == 100
+          );
+        allow update, delete: if isAdmin();
+      }
+
+      match /transactions/{transactionId} {
+        allow read: if isAdmin() || isOwner(userId);
+        allow create: if isAdmin() || (isOwner(userId) && validTransactionPayload());
+        allow update, delete: if isAdmin();
+      }
+
+      match /task_history/{historyId} {
+        allow read: if isAdmin() || isOwner(userId);
+        allow create: if isAdmin() || (isOwner(userId) && validTaskHistoryPayload());
+        allow update, delete: if isAdmin();
+      }
+
+      match /{subPath=**} {
+        allow read, write: if isAdmin();
+      }
+    }
+
+    match /all_tasks/{taskId} {
+      allow read: if signedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /activity_log/{logId} {
+      allow read, create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
